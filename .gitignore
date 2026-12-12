@@ -1,0 +1,6 @@
+*.o
+*.obj
+*.res
+REPORT.TXT
+RPT???.TXT
+Ports.html
