@@ -239,6 +239,29 @@ static void showPorts(void) {
     puts("");
 }
 
+static int chooseTest(void) {
+    static const char shortcuts[]="CLDKNMAQ";
+    int choice;
+    printf("\n  ServerPro PortTest DOS     |     Report: %s\n",report);
+    puts("  -------------------------------------------------------------------");
+    puts("  1  [C]  COM port           Serial loopback plug, 9600 bit/s");
+    puts("  2  [L]  LPT port           Parallel loopback plug, 5 data lines");
+    puts("  3  [D]  Disk or USB        Write and read a temporary file");
+    puts("  4  [K]  Keyboard           Type a test sequence");
+    puts("  5  [N]  DIN-5 keyboard     Test an AT or XT keyboard");
+    puts("  6  [M]  Mouse              Move and click both buttons");
+    puts("  7  [A]  Other connector    Record a manual test");
+    puts("  8  [Q]  Finish             Save report and return to DOS");
+    puts("  -------------------------------------------------------------------");
+    do {
+        choice=input("  Enter a number or letter, then press Enter: ");
+        if(feof(stdin)) return 'Q';
+        if(choice>='1' && choice<='8') return shortcuts[choice-'1'];
+        if(choice && strchr(shortcuts,choice)) return choice;
+        puts("  Choose 1 to 8 or Q to finish.");
+    } while(1);
+}
+
 int main(void) {
     int i,key,index,result;
     unsigned base;
@@ -247,19 +270,17 @@ int main(void) {
     _harderr(diskError);
     for(i=0;i<4;i++) com[i]=*(unsigned __far *)MK_FP(0x40,2*i);
     for(i=0;i<3;i++) lpt[i]=*(unsigned __far *)MK_FP(0x40,8+2*i);
-    puts("PORTTEST DOS  |  External port diagnostics");
+    puts("ServerPro PortTest DOS  |  External port diagnostics");
     showPorts();
-    input("Computer ID: ");
+    input("Computer name or ID (Enter to skip): ");
     sprintf(pc,"%.46s",answer);
     if(!startReport()) {
         puts("Cannot create report. Run from a writable directory.");
         return 1;
     }
     for(;;) {
-        printf("\nReport: %s\n",report);
-        puts("C COM   L LPT   D Disk/USB   K Keyboard   N DIN-5   M Mouse   A Manual   Q Exit");
-        key=input("Select: ");
-        if(!key || key=='Q') break;
+        key=chooseTest();
+        if(key=='Q') break;
         if(key=='C' || key=='L') {
             showPorts();
             index=input(key=='C' ? "COM number (1-4): " : "LPT number (1-3): ")-'1';

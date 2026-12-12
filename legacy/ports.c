@@ -294,13 +294,28 @@ static void saveReport(void) {
     }
 }
 
+enum { PLACE_LABEL=130, NOTES_LABEL, MANUAL };
+
+static void showActions(void) {
+    int manual=kind>DIN5 || IsDlgButtonChecked(win,MANUAL);
+    ShowWindow(GetDlgItem(win,MANUAL),kind>DIN5 ? SW_HIDE : SW_SHOW);
+    ShowWindow(GetDlgItem(win,RUN),manual ? SW_HIDE : SW_SHOW);
+    ShowWindow(GetDlgItem(win,PASS),manual ? SW_SHOW : SW_HIDE);
+    ShowWindow(GetDlgItem(win,FAIL),manual ? SW_SHOW : SW_HIDE);
+    SetDlgItemText(win,NOTES_LABEL,manual ? "Notes - describe the manual test" :
+        kind==DIN5 ? "Notes - type 12345" : "Notes (optional)");
+}
+
 static void selectTest(void) {
-    kind=(int)SendDlgItemMessage(win,KIND,CB_GETCURSEL,0,0);
+    kind=(int)SendDlgItemMessage(win,KIND,LB_GETCURSEL,0,0);
     SetDlgItemText(win,PLACE,"");
     SetDlgItemText(win,NOTE,"");
     SetDlgItemText(win,TIP,kind<DISK ?
         "Run with a TX-RX loopback plug only. Pass and Fail record manual observations." : tips[kind-DISK]);
-    EnableWindow(GetDlgItem(win,RUN),kind<=DIN5);
+    SetDlgItemText(win,PLACE_LABEL,kind==DISK ? "Connector - drive letter (E:)" :
+        kind==PARALLEL ? "Connector - LPT address (hex)" : "Connector / location (optional)");
+    CheckDlgButton(win,MANUAL,0);
+    showActions();
     SetDlgItemText(win,RUN,kind==PARALLEL ? "Simulate print" : "Run test");
 }
 
@@ -309,8 +324,8 @@ BOOL CALLBACK __export dialog(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
     if(msg==WM_INITDIALOG) {
         win=hwnd;
         for(i=0;i<sizeof(names)/sizeof(names[0]);i++)
-            SendDlgItemMessage(win,KIND,CB_ADDSTRING,0,(LPARAM)names[i]);
-        SendDlgItemMessage(win,KIND,CB_SETCURSEL,0,0);
+            SendDlgItemMessage(win,KIND,LB_ADDSTRING,0,(LPARAM)names[i]);
+        SendDlgItemMessage(win,KIND,LB_SETCURSEL,0,0);
         SendDlgItemMessage(win,PC,EM_LIMITTEXT,63,0);
         SendDlgItemMessage(win,PLACE,EM_LIMITTEXT,40,0);
         SendDlgItemMessage(win,NOTE,EM_LIMITTEXT,64,0);
@@ -330,7 +345,8 @@ BOOL CALLBACK __export dialog(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
 #else
     code=HIWORD(lp);
 #endif
-    if(id==KIND && code==CBN_SELCHANGE) selectTest();
+    if(id==KIND && code==LBN_SELCHANGE) selectTest();
+    else if(id==MANUAL) showActions();
     else if(id==PC && code==EN_CHANGE && SendDlgItemMessage(win,LOG,LB_GETCOUNT,0,0)>0) dirty=1;
     else if(id>=RUN && id<=SKIP) record(id);
 #ifdef __386__

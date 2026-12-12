@@ -23,14 +23,14 @@ enum { PC=100, TYPE, DEVICE, LOCATION, HELP_TEXT, NOTE, RUN, PASS, FAIL, SKIP, L
 #include "lpt.h"
 #include "baud.h"
 #include "usbports.h"
-enum { SERIAL, USB, PARALLEL, KEYBOARD, MOUSE };
+enum { SERIAL, USB, PARALLEL, KEYBOARD, MOUSE, NETWORK, VIDEO, AUDIO, MIC, OTHER };
 static const WCHAR *types[] = {L"COM", L"USB", L"LPT", L"PS/2 клавиатура", L"PS/2 мышь",
     L"Ethernet", L"VGA / DVI / HDMI", L"Аудиовыход", L"Микрофон", L"Другой"};
 static const WCHAR *tips[] = {
  L"Выберите COM-порт. Отключите оборудование и установите заглушку TX–RX. Тест сравнит 512 байт на скорости из настроек Windows, 8N1.",
  L"Подключите флешку, выберите букву диска или введите её вручную. Тест создаст временный файл " DISK_SIZE L", прочитает, сравнит и удалит его.",
  L"Выберите базовый адрес LPT (HEX) по ресурсам порта. Подключите заглушку PortTest DB-25M. Проверяются 32 комбинации D0–D4.",
- L"Подключайте PS/2 при выключенном ПК. После загрузки отключите другие клавиатуры и введите «Тест 12345» в примечании. Отметьте результат.",
+ L"Подключайте PS/2 при выключенном ПК. Введите «Тест 12345» в примечании. Отметьте результат.",
  L"Подключайте PS/2 при выключенном ПК. Проверьте перемещение, обе кнопки и колесо мыши в Windows. Отметьте результат.",
  L"Подключите сетевой кабель. Проверьте скорость в состоянии подключения и передачу файла по этому интерфейсу. Запишите результат.",
  L"Подключите монитор, укажите тип выхода. Проверьте изображение в штатном разрешении и запишите результат.",
@@ -39,7 +39,7 @@ static const WCHAR *tips[] = {
  L"Укажите название разъёма, опишите выполненную проверку в примечании и отметьте результат."
 };
 static HWND window;
-static int kind;
+static int kind=-1;
 static BOOL dirty;
 static WCHAR device[64];
 
@@ -70,14 +70,50 @@ static BOOL externalDrive(const WCHAR *root) {
     return FALSE;
 }
 
+enum { PC_LABEL=130, TEST_LABEL, TITLE, DEVICE_LABEL, NOTE_LABEL, MANUAL, JOURNAL, DETAILS, PRINT_HINT };
+static HFONT heading;
+static const WCHAR *testNames[] = {
+    L"COM · последовательный порт", L"USB · запись и чтение", L"LPT · эмуляция печати",
+    L"PS/2 · клавиатура", L"PS/2 · мышь", L"Сетевой порт Ethernet", L"Видеовыход",
+    L"Аудиовыход", L"Микрофонный вход", L"Другой разъём"
+};
+
+static void updateMode(void) {
+    BOOL manual=kind>PARALLEL || IsDlgButtonChecked(window,MANUAL)==BST_CHECKED;
+    ShowWindow(GetDlgItem(window,MANUAL),kind>PARALLEL ? SW_HIDE : SW_SHOW);
+    ShowWindow(GetDlgItem(window,RUN),manual ? SW_HIDE : SW_SHOW);
+    ShowWindow(GetDlgItem(window,PASS),manual ? SW_SHOW : SW_HIDE);
+    ShowWindow(GetDlgItem(window,FAIL),manual ? SW_SHOW : SW_HIDE);
+    SetDlgItemTextW(window,NOTE_LABEL,manual ? L"Что проверили и что наблюдали (обязательно)" : L"Примечание (необязательно)");
+}
+
+static void updateLog(void) {
+    int count=SendDlgItemMessageW(window,LOG,LB_GETCOUNT,0,0);
+    int row=SendDlgItemMessageW(window,LOG,LB_GETCURSEL,0,0);
+    WCHAR summary[96],text[1100]=L"Здесь появятся подробности выбранной проверки.";
+    swprintf(summary,96,L"Журнал проверок   ·   %d",count);
+    SetDlgItemTextW(window,JOURNAL,summary);
+    if(row>=0) SendDlgItemMessageW(window,LOG,LB_GETTEXT,row,(LPARAM)text);
+    SetDlgItemTextW(window,DETAILS,text);
+    EnableWindow(GetDlgItem(window,DELETE_ROW),row>=0);
+    EnableWindow(GetDlgItem(window,REPORT),count>0);
+}
+
 static void selectType(void) {
-    kind=SendDlgItemMessageW(window,TYPE,CB_GETCURSEL,0,0);
+    int selected=SendDlgItemMessageW(window,TYPE,LB_GETCURSEL,0,0);
+    if(selected<0 || selected==kind) return;
+    kind=selected;
+    SetDlgItemTextW(window,TITLE,testNames[kind]);
+    const WCHAR *labels[]={L"Порт (COM1)",L"Диск (E:)",L"Адрес LPT (HEX)"};
+    SetDlgItemTextW(window,DEVICE_LABEL,kind<=PARALLEL ? labels[kind] : L"Имя разъёма");
+    CheckDlgButton(window,MANUAL,BST_UNCHECKED);
+    updateMode();
     SetDlgItemTextW(window,HELP_TEXT,tips[kind]);
     SetDlgItemTextW(window,LOCATION,L"");
     SetDlgItemTextW(window,NOTE,L"");
     SendDlgItemMessageW(window,DEVICE,CB_RESETCONTENT,0,0);
-    EnableWindow(GetDlgItem(window,RUN),kind<=PARALLEL);
-    SetDlgItemTextW(window,RUN,kind==PARALLEL ? L"Эмуляция печати" : L"Запустить тест");
+
+    SetDlgItemTextW(window,RUN,kind==PARALLEL ? L"Эмуляция печати" : kind==USB ? L"Проверить диск" : L"Проверить COM");
     if(kind==PARALLEL) {
         SendDlgItemMessageW(window,DEVICE,CB_ADDSTRING,0,(LPARAM)L"0378");
         SendDlgItemMessageW(window,DEVICE,CB_ADDSTRING,0,(LPARAM)L"0278");
@@ -97,6 +133,11 @@ static void selectType(void) {
             }
             SendDlgItemMessageW(window,DEVICE,CB_ADDSTRING,0,(LPARAM)name);
         }
+        int choices=SendDlgItemMessageW(window,DEVICE,CB_GETCOUNT,0,0);
+        if(!choices && kind==SERIAL)
+            SetDlgItemTextW(window,HELP_TEXT,L"COM-порты не обнаружены. Подключите адаптер с заглушкой TX–RX и введите номер порта вручную, например COM3.");
+        if(choices==1)
+            SendDlgItemMessageW(window,DEVICE,CB_SETCURSEL,0,0);
     }
 }
 
@@ -206,7 +247,7 @@ static void record(int action) {
     GetDlgItemTextW(window,DEVICE,device,64);
     GetDlgItemTextW(window,LOCATION,location,96);
     GetDlgItemTextW(window,NOTE,note,256);
-    if(!*device && !*location) {
+    if(!*device && !*location && (kind==OTHER || action==RUN)) {
         message(L"Укажите порт, диск или расположение разъёма.");
         return;
     }
@@ -271,8 +312,8 @@ static void record(int action) {
     SYSTEMTIME now;
     GetLocalTime(&now);
     const WCHAR *status=action==PASS ? L"Пройден" : action==FAIL ? L"Ошибка" : L"Не проверен";
-    swprintf(line,1100,L"%02u.%02u.%04u %02u:%02u   %ls %ls   %ls   |   %ls   |   %ls   %ls",
-        now.wDay,now.wMonth,now.wYear,now.wHour,now.wMinute,types[kind],device,location,status,detail,note);
+    swprintf(line,1100,L"%ls   |   %ls %ls   %ls   |   %02u.%02u.%04u %02u:%02u   |   %ls   %ls",
+        status,types[kind],device,location,now.wDay,now.wMonth,now.wYear,now.wHour,now.wMinute,detail,note);
     LRESULT index=SendDlgItemMessageW(window,LOG,LB_ADDSTRING,0,(LPARAM)line);
     if(index<0) {
         message(L"Не удалось добавить запись.");
@@ -280,6 +321,7 @@ static void record(int action) {
     }
     SendDlgItemMessageW(window,LOG,LB_SETCURSEL,index,0);
     dirty=TRUE;
+    updateLog();
     SetDlgItemTextW(window,NOTE,L"");
 }
 
@@ -346,23 +388,53 @@ static void report(void) {
 }
 
 static INT_PTR CALLBACK dialog(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
-    (void)lp;
+
     if(msg==WM_INITDIALOG) {
         window=hwnd;
+        LOGFONTW font={0};
+        GetObjectW((HFONT)SendMessageW(hwnd,WM_GETFONT,0,0),sizeof(font),&font);
+        font.lfWeight=FW_BOLD;
+        heading=CreateFontIndirectW(&font);
+        int headers[]={PC_LABEL,TEST_LABEL,TITLE,JOURNAL};
+        for(unsigned i=0;i<sizeof headers/sizeof *headers;i++)
+            SendDlgItemMessageW(hwnd,headers[i],WM_SETFONT,(WPARAM)heading,TRUE);
+        RECT list;
+        GetClientRect(GetDlgItem(hwnd,TYPE),&list);
+        SendDlgItemMessageW(hwnd,TYPE,LB_SETITEMHEIGHT,0,list.bottom/(sizeof types/sizeof *types));
         WCHAR name[256];
         DWORD size=256;
         if(GetComputerNameW(name,&size)) SetDlgItemTextW(hwnd,PC,name);
         for(size_t i=0;i<sizeof types/sizeof *types;i++)
-            SendDlgItemMessageW(hwnd,TYPE,CB_ADDSTRING,0,(LPARAM)types[i]);
-        SendDlgItemMessageW(hwnd,TYPE,CB_SETCURSEL,0,0);
+            SendDlgItemMessageW(hwnd,TYPE,LB_ADDSTRING,0,(LPARAM)types[i]);
+        SendDlgItemMessageW(hwnd,TYPE,LB_SETCURSEL,0,0);
         SendDlgItemMessageW(hwnd,DEVICE,CB_LIMITTEXT,63,0);
         SendDlgItemMessageW(hwnd,LOCATION,EM_SETLIMITTEXT,95,0);
         SendDlgItemMessageW(hwnd,NOTE,EM_SETLIMITTEXT,255,0);
         SendDlgItemMessageW(hwnd,PC,EM_SETLIMITTEXT,255,0);
-        SendDlgItemMessageW(hwnd,LOG,LB_SETHORIZONTALEXTENT,24000,0);
+        updateLog();
         selectType();
         return TRUE;
     }
+    if(msg==WM_DRAWITEM && wp==TYPE) {
+        DRAWITEMSTRUCT *item=(DRAWITEMSTRUCT *)lp;
+        if(item->itemID>=sizeof types/sizeof *types) return TRUE;
+        BOOL active=(item->itemState&ODS_SELECTED)!=0;
+        int background=active ? COLOR_HIGHLIGHT : COLOR_WINDOW;
+        FillRect(item->hDC,&item->rcItem,GetSysColorBrush(background));
+        SetBkColor(item->hDC,GetSysColor(background));
+        SetTextColor(item->hDC,GetSysColor(active ? COLOR_HIGHLIGHTTEXT : COLOR_WINDOWTEXT));
+        RECT bounds=item->rcItem;
+        bounds.left+=8;
+        DrawTextW(item->hDC,types[item->itemID],-1,&bounds,DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX);
+        if(item->itemState&ODS_FOCUS) DrawFocusRect(item->hDC,&item->rcItem);
+        return TRUE;
+    }
+    if(msg==WM_CTLCOLORSTATIC && heading && (HFONT)SendMessageW((HWND)lp,WM_GETFONT,0,0)==heading) {
+        HBRUSH brush=(HBRUSH)DefWindowProcW(hwnd,msg,wp,lp);
+        SetTextColor((HDC)wp,RGB(12,85,125));
+        return (INT_PTR)brush;
+    }
+    if(msg==WM_DESTROY) DeleteObject(heading);
     if(msg==WM_CLOSE || (msg==WM_COMMAND && LOWORD(wp)==IDCANCEL)) {
         if(!dirty || MessageBoxW(hwnd,L"Закрыть без сохранения изменений?",L"Журнал",MB_YESNO|MB_DEFBUTTON2)==IDYES)
             EndDialog(hwnd,0);
@@ -370,15 +442,21 @@ static INT_PTR CALLBACK dialog(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
     }
     if(msg!=WM_COMMAND) return FALSE;
     int id=LOWORD(wp);
-    if(id==TYPE && HIWORD(wp)==CBN_SELCHANGE) selectType();
+    if(id==TYPE && HIWORD(wp)==LBN_SELCHANGE) selectType();
+    else if(id==MANUAL) updateMode();
+    else if(id==LOG && HIWORD(wp)==LBN_SELCHANGE) updateLog();
     else if(id==PC && HIWORD(wp)==EN_CHANGE && SendDlgItemMessageW(hwnd,LOG,LB_GETCOUNT,0,0)>0) dirty=TRUE;
     else if(id>=RUN && id<=SKIP) record(id);
     else if(id==USB_BUTTON) DialogBoxW(GetModuleHandleW(NULL),MAKEINTRESOURCEW(2),hwnd,usbDialog);
     else if(id==REPORT) report();
     else if(id==DELETE_ROW) {
         int row=SendDlgItemMessageW(hwnd,LOG,LB_GETCURSEL,0,0);
-        if(row>=0 && MessageBoxW(hwnd,L"Удалить выбранную запись?",L"Журнал",MB_YESNO)==IDYES)
-            dirty=SendDlgItemMessageW(hwnd,LOG,LB_DELETESTRING,row,0)>0;
+        if(row>=0 && MessageBoxW(hwnd,L"Удалить выбранную запись?",L"Журнал",MB_YESNO)==IDYES) {
+            int left=SendDlgItemMessageW(hwnd,LOG,LB_DELETESTRING,row,0);
+            dirty=left>0;
+            if(left) SendDlgItemMessageW(hwnd,LOG,LB_SETCURSEL,min(row,left-1),0);
+            updateLog();
+        }
     }
     return TRUE;
 }
